@@ -501,7 +501,7 @@ fn acquire_recipe_repo_lock(repo_root: &Path) -> Result<RepoSyncLock> {
 
 #[cfg(test)]
 mod tests {
-    use super::default_origin_branch_name;
+    use super::{checkout_named_ref, default_origin_branch_name};
     use git2::{Repository, Signature};
 
     #[test]
@@ -541,5 +541,36 @@ mod tests {
             default_origin_branch_name(&repo).expect("default branch"),
             "develop"
         );
+    }
+
+    #[test]
+    fn named_ref_checkout_preserves_branch_and_detached_tag_identity() {
+        let temp = tempfile::tempdir().expect("temporary repository directory");
+        let repo = Repository::init(temp.path()).expect("initialize repository");
+        let signature = Signature::now("Test", "test@example.invalid").expect("signature");
+        let tree_id = repo.index().expect("index").write_tree().expect("tree");
+        let tree = repo.find_tree(tree_id).expect("find tree");
+        let commit_id = repo
+            .commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
+            .expect("initial commit");
+        let commit = repo.find_commit(commit_id).expect("find initial commit");
+        repo.branch("develop", &commit, false)
+            .expect("create local branch");
+        repo.tag_lightweight("recipe-snapshot", commit.as_object(), false)
+            .expect("create lightweight tag");
+
+        assert_eq!(
+            checkout_named_ref(&repo, "develop").expect("checkout local branch"),
+            "branch:develop"
+        );
+        assert_eq!(repo.head().expect("branch HEAD").target(), Some(commit_id));
+        assert!(!repo.head_detached().expect("branch HEAD state"));
+
+        assert_eq!(
+            checkout_named_ref(&repo, "recipe-snapshot").expect("checkout tag"),
+            "tag:recipe-snapshot"
+        );
+        assert_eq!(repo.head().expect("tag HEAD").target(), Some(commit_id));
+        assert!(repo.head_detached().expect("tag HEAD state"));
     }
 }
